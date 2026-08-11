@@ -1,0 +1,9 @@
+bin/*
+temp/*
+__pycache__/
+
+!temp/README.md
+
+!bin/imagemagick/
+bin/imagemagick/*
+!bin/imagemagick/README.md

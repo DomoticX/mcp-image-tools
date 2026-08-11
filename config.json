@@ -1,0 +1,10 @@
+{
+  "magick_path": "K:\\mcp-tools\\mcp-image-tools\\bin\\imagemagick\\magick.exe",
+  "output_dir": "K:\\mcp-tools\\mcp-image-tools\\temp",
+  "command_timeout_seconds": 120,
+  "default_quality": 85,
+  "auto_show_after_edit": false,
+  "inline_preview_max_dimension": 1024,
+  "inline_preview_max_bytes": 2097152,
+  "cleanup_stale_after_seconds": 3600
+}
