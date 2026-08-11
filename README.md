@@ -92,7 +92,7 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | `image_thumbnail(path, size, output_path=None)` | Fast thumbnail generation (`-thumbnail`, strips metadata — distinct from `image_resize`) |
 | `image_crop(path, width, height, x=0, y=0, output_path=None)` | Crop to a region |
 | `image_trim(path, fuzz=None, output_path=None)` | Auto-crop uniform borders/whitespace |
-| `image_rotate(path, degrees, output_path=None)` | Rotate by degrees |
+| `image_rotate(path, angle, direction="cw", output_path=None)` | Rotate `angle` degrees (a plain positive number) in `"cw"` or `"ccw"` — see "Design note: rotation direction" below for why it's not a signed `degrees` value |
 | `image_flip(path, direction, output_path=None)` | Mirror `horizontal` or `vertical` |
 | `image_auto_orient(path, output_path=None)` | Apply EXIF orientation, then strip the tag — run before other geometry ops on camera photos |
 | `image_compress(path, quality, output_path=None)` | Re-save at lower quality/size |
@@ -235,6 +235,30 @@ moderate resource use) — implemented as `image_remove_background_ai`.
 restrictive for commercial use, so it's opt-in (`model="bria-rmbg"`) rather
 than the default. `kmeans` needs no model download at all, closer in spirit
 to the chroma tool than true segmentation.
+
+## Design note: rotation direction
+
+`image_rotate` originally took a single signed `degrees` value (ImageMagick's
+own convention: positive = clockwise). That's unambiguous in the code, but
+in practice a model correcting a sideways/upside-down image has to mentally
+rotate the picture, decide "clockwise" or "counter-clockwise" fixes it, and
+then translate that into the right *sign* — an extra translation step where
+sign-flip mistakes happen even when the model's visual judgement about which
+way to turn was already correct. This wasn't a bug in the tool (verified
+`-rotate 90` really does rotate clockwise, by rendering a test image with an
+asymmetric marker and checking where it ended up) — it was an interface that
+made an easy mistake easy to make.
+
+`image_rotate(path, angle, direction="cw"|"ccw")` replaces it: `angle` is
+always a plain positive number (and still supports arbitrary values like
+`2.5` for deskewing a scanned document — not just 90°/180° turns), and
+`direction` is a named choice instead of a sign to compute. This removes the
+sign-translation step, though it doesn't fully eliminate the underlying
+issue — a model can still misjudge *which* named direction fixes the image.
+That's a visual-reasoning limitation no parameter shape fully solves; the
+docstring instead tells the model to look at the result (`auto_show_after_edit`
+or `show_image`) and call it again with the other direction if it guessed
+wrong, rather than trying to "undo" a bad guess by picking a different angle.
 
 ## Running
 

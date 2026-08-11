@@ -547,19 +547,51 @@ def image_trim(path: str, fuzz: float | None = None, output_path: str | None = N
 
 
 @mcp.tool(structured_output=False)
-def image_rotate(path: str, degrees: float, output_path: str | None = None) -> Any:
-    """Rotate an image clockwise by the given number of degrees (negative = counter-clockwise)."""
+def image_rotate(path: str, angle: float, direction: str = "cw", output_path: str | None = None) -> Any:
+    """
+    Rotate an image — think of it as physically turning a printed photo,
+    not as picking a sign for a math angle.
+
+    Args:
+        path: Source image.
+        angle: How far to turn, in degrees, as a plain positive number
+            (e.g. 90, 180, or 2.5 for a small deskew correction). A negative
+            value is also accepted and just flips `direction` — but prefer
+            giving a positive angle and picking direction explicitly.
+        direction: "cw" (default) turns the photo clockwise — its top edge
+            swings toward the right, like turning a clock hand from 12
+            toward 3. "ccw" turns it counter-clockwise — top edge swings
+            toward the left, 12 toward 9.
+        output_path: Explicit output path. Defaults to a generated path under temp/.
+
+    If you're correcting a sideways/upside-down image and aren't fully sure
+    which way it's turned: rotate, then look at the result (or call
+    show_image on the output). If it went the wrong way, call this again
+    with the other direction — don't try to "undo" it by guessing a
+    different angle or flipping the sign.
+    """
     img = validate_image_path(path)
+    direction = direction.lower()
+
+    if direction not in ("cw", "ccw"):
+        raise ValueError('direction must be "cw" or "ccw"')
+
+    if angle < 0:
+        direction = "ccw" if direction == "cw" else "cw"
+        angle = -angle
+
+    signed_degrees = angle if direction == "cw" else -angle
     out = make_output_path(img, output_path, label="rotate")
 
-    proc = run_magick([str(img), "-rotate", str(degrees), str(out)])
+    proc = run_magick([str(img), "-rotate", str(signed_degrees), str(out)])
     ok = proc.returncode == 0 and out.is_file()
 
     return with_preview({
         "ok": ok,
         "path": str(img),
         "output_path": str(out) if ok else None,
-        "degrees": degrees,
+        "angle": angle,
+        "direction": direction,
         "stderr": (proc.stderr or "").strip() if not ok else "",
         "return_code": proc.returncode,
     }, out if ok else None)
