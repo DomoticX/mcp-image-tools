@@ -87,7 +87,7 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 
 | Tool | Description |
 | --- | --- |
-| `image_convert(path, format, output_path=None, quality=None, background_color=None)` | Convert between formats. `output_path` may equal `path` (safe overwrite-in-place). `background_color` flattens transparency before writing to a non-alpha format (e.g. JPEG) — see "Round-tripping a background removal" below. |
+| `image_convert(path, format, output_path=None, quality=None, background_color=None)` | Convert between formats. `output_path` may equal `path` (safe overwrite-in-place). Converting to a non-alpha format (JPEG/BMP) auto-flattens transparency onto white unless `background_color` overrides it — see "Round-tripping a background removal" below. |
 | `image_resize(path, width=None, height=None, percent=None, output_path=None)` | Resize (aspect ratio kept unless both dimensions given) |
 | `image_thumbnail(path, size, output_path=None)` | Fast thumbnail generation (`-thumbnail`, strips metadata — distinct from `image_resize`) |
 | `image_crop(path, width, height, x=0, y=0, output_path=None)` | Crop to a region |
@@ -154,16 +154,27 @@ image_remove_background_ai("photo.jpg")
   -> temp/photo_nobg_ai_....png   (transparent)
 
 image_convert("temp/photo_nobg_ai_....png", format="jpg",
-              output_path="photo.jpg", background_color="white")
+              output_path="photo.jpg")
   -> photo.jpg overwritten, transparency flattened onto white
 ```
 
-For a source format that already supports alpha (PNG/WebP/TIFF), skip
-`background_color` and just convert/overwrite directly — no flattening
-needed. This is deliberately two composable tool calls rather than an
+`background_color` defaults to `"white"` automatically whenever the target
+format can't hold transparency (JPEG/BMP) — pass a different color only if
+white isn't what you want. For a source format that already supports alpha
+(PNG/WebP/TIFF), no flattening happens by default; convert/overwrite
+directly. This is deliberately two composable tool calls rather than an
 "overwrite the source in its original format" flag on the removal tools
 themselves — keeps each tool single-purpose, and leaves format-matching
 policy (e.g. what background color to flatten onto) to the caller.
+
+Earlier versions of `image_convert` and the inline-preview generator left
+this flattening step out entirely when no `background_color` was given —
+ImageMagick's actual default in that case isn't a clean white background,
+it's whatever raw RGB happens to sit behind the transparent pixels (usually
+black), so previews and un-flattened conversions could come out with a
+black background instead of the removed one. Confirmed with a test image
+and fixed by always flattening (verified against the real binary, not
+assumed).
 
 ### Display & utility
 

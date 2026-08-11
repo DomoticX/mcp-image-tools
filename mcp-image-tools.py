@@ -157,12 +157,19 @@ def make_output_path(input_path: Path, output_path: str | None, label: str, ext:
 
 
 def build_preview(path: Path, max_dimension: int | None = None) -> Path | None:
-    """Downscale path into a small JPEG preview under output_dir, for inline display."""
+    """Downscale path into a small JPEG preview under output_dir, for inline display.
+
+    Previews are always JPEG (no alpha support), so any transparency is
+    explicitly flattened onto white first — without "-background white
+    -alpha remove", ImageMagick keeps the raw (usually black) RGB data
+    behind transparent pixels instead of compositing them onto anything.
+    """
     max_dim = int(max_dimension or CONFIG.get("inline_preview_max_dimension", 1024))
 
     preview_path = make_output_path(path, None, label="preview", ext=".jpg")
     proc = run_magick([
         str(path), "-auto-orient", "-resize", f"{max_dim}x{max_dim}>",
+        "-background", "white", "-alpha", "remove", "-alpha", "off",
         "-strip", "-quality", "85", str(preview_path),
     ])
 
@@ -175,6 +182,7 @@ def build_preview(path: Path, max_dimension: int | None = None) -> Path | None:
         smaller = make_output_path(path, None, label="preview2", ext=".jpg")
         proc = run_magick([
             str(path), "-auto-orient", "-resize", f"{max_dim // 2}x{max_dim // 2}>",
+            "-background", "white", "-alpha", "remove", "-alpha", "off",
             "-strip", "-quality", "60", str(smaller),
         ])
         preview_path.unlink(missing_ok=True)
@@ -372,6 +380,12 @@ def image_compare(path_a: str, path_b: str, metric: str = "AE", output_path: str
     }
 
 
+# Formats with no alpha-channel support: writing transparency into them
+# without an explicit flatten leaves the raw (usually black) RGB data
+# behind transparent pixels instead of compositing it onto anything.
+NON_ALPHA_FORMATS = {"jpg", "jpeg", "bmp"}
+
+
 # --- Transform ----------------------------------------------------------
 
 @mcp.tool(structured_output=False)
@@ -394,20 +408,25 @@ def image_convert(
             original .jpg) — the source is read fully into memory by
             ImageMagick before writing, so this is safe.
         quality: Optional save quality (format-dependent, roughly 1-100).
-        background_color: If given, flattens any transparency onto this
-            color before converting (e.g. "white"). Needed when converting
-            an image with an alpha channel (e.g. after background removal)
-            into a format that doesn't support one, like JPEG/BMP — without
-            this, the result depends on ImageMagick's own default handling.
-            Ignored for target formats that support alpha.
+        background_color: Color to flatten any transparency onto (e.g.
+            "white", "#ff0000"). When converting to a format that can't
+            hold transparency at all (JPEG, BMP), this defaults to "white"
+            if not given — pass a different color to override, or "none" is
+            not a valid override, there is no way to skip flattening for
+            these formats since they're incapable of storing alpha. Ignored
+            (no flattening) for target formats that do support alpha, unless
+            you explicitly pass a color.
     """
     img = validate_image_path(path)
-    ext = "." + format.lstrip(".").lower()
+    target_format = format.lstrip(".").lower()
+    ext = "." + target_format
     out = make_output_path(img, output_path, label="convert", ext=ext)
 
+    bg = background_color or ("white" if target_format in NON_ALPHA_FORMATS else None)
+
     args = [str(img)]
-    if background_color:
-        args += ["-background", background_color, "-alpha", "remove", "-alpha", "off"]
+    if bg:
+        args += ["-background", bg, "-alpha", "remove", "-alpha", "off"]
     if quality is not None:
         args += ["-quality", str(quality)]
     args.append(str(out))
