@@ -375,21 +375,39 @@ def image_compare(path_a: str, path_b: str, metric: str = "AE", output_path: str
 # --- Transform ----------------------------------------------------------
 
 @mcp.tool(structured_output=False)
-def image_convert(path: str, format: str, output_path: str | None = None, quality: int | None = None) -> Any:
+def image_convert(
+    path: str,
+    format: str,
+    output_path: str | None = None,
+    quality: int | None = None,
+    background_color: str | None = None,
+) -> Any:
     """
     Convert an image to a different format.
 
     Args:
         path: Source image.
         format: Target format/extension, e.g. "png", "jpg", "webp".
-        output_path: Explicit output path. Defaults to a generated path under temp/ with the target extension.
+        output_path: Explicit output path. Defaults to a generated path
+            under temp/ with the target extension. Can be the same path as
+            `path` (e.g. to write a background-removed PNG back over the
+            original .jpg) — the source is read fully into memory by
+            ImageMagick before writing, so this is safe.
         quality: Optional save quality (format-dependent, roughly 1-100).
+        background_color: If given, flattens any transparency onto this
+            color before converting (e.g. "white"). Needed when converting
+            an image with an alpha channel (e.g. after background removal)
+            into a format that doesn't support one, like JPEG/BMP — without
+            this, the result depends on ImageMagick's own default handling.
+            Ignored for target formats that support alpha.
     """
     img = validate_image_path(path)
     ext = "." + format.lstrip(".").lower()
     out = make_output_path(img, output_path, label="convert", ext=ext)
 
     args = [str(img)]
+    if background_color:
+        args += ["-background", background_color, "-alpha", "remove", "-alpha", "off"]
     if quality is not None:
         args += ["-quality", str(quality)]
     args.append(str(out))

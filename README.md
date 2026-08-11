@@ -87,7 +87,7 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 
 | Tool | Description |
 | --- | --- |
-| `image_convert(path, format, output_path=None, quality=None)` | Convert between formats |
+| `image_convert(path, format, output_path=None, quality=None, background_color=None)` | Convert between formats. `output_path` may equal `path` (safe overwrite-in-place). `background_color` flattens transparency before writing to a non-alpha format (e.g. JPEG) — see "Round-tripping a background removal" below. |
 | `image_resize(path, width=None, height=None, percent=None, output_path=None)` | Resize (aspect ratio kept unless both dimensions given) |
 | `image_thumbnail(path, size, output_path=None)` | Fast thumbnail generation (`-thumbnail`, strips metadata — distinct from `image_resize`) |
 | `image_crop(path, width, height, x=0, y=0, output_path=None)` | Crop to a region |
@@ -142,6 +142,28 @@ points, and scales to any other shape without adding near-duplicate tools.
 | --- | --- |
 | `image_remove_background_chroma(path, color=None, fuzz=10, output_path=None)` | Color-based background removal (no AI model, ImageMagick only). With `color`, keys that color out everywhere in the image; without it, floods transparent outward from the four corners using each corner's own pixel color. Fast, zero extra dependencies — good for product/logo shots on a uniform backdrop, not for busy/photographic backgrounds. |
 | `image_remove_background_ai(path, model=None, output_path=None)` | AI segmentation via gowall — works on any background. `model`: `"u2net"` (default), `"bria-rmbg"` (best quality, opt-in due to its license), or `"kmeans"` (no model download). First use per model downloads it (see [bin/gowall/README.md](bin/gowall/README.md)). |
+
+Both tools always produce an alpha PNG, regardless of the source format —
+that's the only way to represent "no background" at all. **Round-tripping
+back to the source format** (e.g. writing the result back over the original
+`.jpg`) is a separate, explicit step with `image_convert`, not something
+either removal tool does automatically:
+
+```
+image_remove_background_ai("photo.jpg")
+  -> temp/photo_nobg_ai_....png   (transparent)
+
+image_convert("temp/photo_nobg_ai_....png", format="jpg",
+              output_path="photo.jpg", background_color="white")
+  -> photo.jpg overwritten, transparency flattened onto white
+```
+
+For a source format that already supports alpha (PNG/WebP/TIFF), skip
+`background_color` and just convert/overwrite directly — no flattening
+needed. This is deliberately two composable tool calls rather than an
+"overwrite the source in its original format" flag on the removal tools
+themselves — keeps each tool single-purpose, and leaves format-matching
+policy (e.g. what background color to flatten onto) to the caller.
 
 ### Display & utility
 
