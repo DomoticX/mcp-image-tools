@@ -7,3 +7,7 @@ __pycache__/
 !bin/imagemagick/
 bin/imagemagick/*
 !bin/imagemagick/README.md
+
+!bin/gowall/
+bin/gowall/*
+!bin/gowall/README.md

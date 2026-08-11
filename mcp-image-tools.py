@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 mcp-image-tools.py
-MCP server for image inspection and manipulation, powered by ImageMagick's magick.exe.
+MCP server for image inspection and manipulation, powered by ImageMagick's
+magick.exe (classic processing) and gowall's gowall.exe (AI background removal).
 
 Requires:
     pip install mcp
@@ -13,6 +14,8 @@ Directory example:
         bin\\
             imagemagick\\
                 magick.exe
+            gowall\\
+                gowall.exe
         temp\\
 """
 
@@ -39,6 +42,9 @@ CONFIG_FILE = BASE_DIR / "config.json"
 
 DEFAULT_CONFIG = {
     "magick_path": str(BASE_DIR / "bin" / "imagemagick" / "magick.exe"),
+    "gowall_path": str(BASE_DIR / "bin" / "gowall" / "gowall.exe"),
+    "gowall_default_model": "u2net",
+    "gowall_timeout_seconds": 600,
     "output_dir": str(BASE_DIR / "temp"),
     "command_timeout_seconds": 120,
     "default_quality": 85,
@@ -65,18 +71,11 @@ def load_config() -> dict[str, Any]:
 
 CONFIG = load_config()
 MAGICK = Path(CONFIG["magick_path"]).expanduser()
+GOWALL = Path(CONFIG["gowall_path"]).expanduser()
 
 
-def run_magick(args: list[str], timeout: int | None = None) -> subprocess.CompletedProcess[str]:
-    """Run magick.exe without opening a console window on Windows."""
-    if not MAGICK.is_file():
-        raise FileNotFoundError(
-            f"magick.exe not found: {MAGICK}. "
-            f"Set 'magick_path' in {CONFIG_FILE} (see bin/imagemagick/README.md for download info)."
-        )
-
-    timeout = timeout or int(CONFIG["command_timeout_seconds"])
-
+def _run_hidden(exe: Path, args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run an executable without opening a console window on Windows, with stdin closed."""
     startupinfo = None
     creationflags = 0
 
@@ -88,7 +87,7 @@ def run_magick(args: list[str], timeout: int | None = None) -> subprocess.Comple
         creationflags = subprocess.CREATE_NO_WINDOW
 
     return subprocess.run(
-        [str(MAGICK), *args],
+        [str(exe), *args],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -100,6 +99,28 @@ def run_magick(args: list[str], timeout: int | None = None) -> subprocess.Comple
         creationflags=creationflags,
         check=False,
     )
+
+
+def run_magick(args: list[str], timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    """Run magick.exe."""
+    if not MAGICK.is_file():
+        raise FileNotFoundError(
+            f"magick.exe not found: {MAGICK}. "
+            f"Set 'magick_path' in {CONFIG_FILE} (see bin/imagemagick/README.md for download info)."
+        )
+
+    return _run_hidden(MAGICK, args, timeout or int(CONFIG["command_timeout_seconds"]))
+
+
+def run_gowall(args: list[str], timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+    """Run gowall.exe."""
+    if not GOWALL.is_file():
+        raise FileNotFoundError(
+            f"gowall.exe not found: {GOWALL}. "
+            f"Set 'gowall_path' in {CONFIG_FILE} (see bin/gowall/README.md for download info)."
+        )
+
+    return _run_hidden(GOWALL, args, timeout or int(CONFIG["gowall_timeout_seconds"]))
 
 
 def validate_image_path(path: str) -> Path:
@@ -1092,6 +1113,114 @@ def image_draw_polygon(
     }, out if ok else None)
 
 
+# --- Background removal -------------------------------------------------
+
+@mcp.tool(structured_output=False)
+def image_remove_background_chroma(
+    path: str,
+    color: str | None = None,
+    fuzz: float = 10,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Remove a fairly uniform background without any AI model — fast, zero
+    extra dependencies. Works well for product shots, logos, and
+    solid-color studio backdrops; not suited for busy/photographic
+    backgrounds (hair, clutter, gradients, etc.) — that needs an AI-based
+    segmentation tool instead.
+
+    Args:
+        path: Source image.
+        color: If given, every pixel matching this color anywhere in the
+            image becomes transparent (e.g. "white", "#00ff00") — simple and
+            predictable, but can also erase matching-color regions inside
+            the subject. If omitted, floods outward from the image's four
+            corners instead, using each corner's own pixel color as the
+            target — safer (only removes background actually touching an
+            edge) but needs the background to reach the edges.
+        fuzz: Color-match tolerance percentage (0-100). Higher tolerates
+            more variation/noise in the background color, at the risk of
+            eating into similarly-colored parts of the subject.
+        output_path: Explicit output path. Defaults to a generated .png path
+            under temp/ — needs an alpha-capable format (PNG/WebP/GIF/TIFF).
+    """
+    img = validate_image_path(path)
+    ext = Path(output_path).suffix if output_path else ".png"
+    out = make_output_path(img, output_path, label="nobg", ext=ext or ".png")
+
+    args = [str(img), "-alpha", "set", "-fuzz", f"{fuzz}%"]
+
+    if color:
+        args += ["-transparent", color]
+    else:
+        w, h = get_dimensions(img)
+        args += ["-fill", "none"]
+        for cx, cy in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
+            args += ["-draw", f"color {cx},{cy} floodfill"]
+
+    args.append(str(out))
+    proc = run_magick(args)
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "method": "global_transparent" if color else "flood_fill_corners",
+        "color": color,
+        "fuzz": fuzz,
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
+@mcp.tool(structured_output=False)
+def image_remove_background_ai(
+    path: str,
+    model: str | None = None,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Remove the background with real AI segmentation — unlike
+    image_remove_background_chroma, this works on busy/photographic
+    backgrounds (hair, clutter, gradients, etc.). Powered by gowall
+    (https://github.com/Achno/gowall), CPU-only.
+
+    Args:
+        path: Source image.
+        model: "u2net" (default — Apache-licensed, balanced speed/quality),
+            "bria-rmbg" (best quality but slow and resource-heavy — BRIA's
+            own model license is restrictive for commercial use, so opt into
+            this deliberately rather than making it the default), or
+            "kmeans" (color clustering, not real AI segmentation, but needs
+            no model download at all — fastest fallback).
+        output_path: Explicit output path. Defaults to a generated .png path under temp/.
+
+    The first call for a given model triggers a one-time download (a few
+    hundred MB for u2net/bria-rmbg) to gowall's own cache directory — this
+    needs internet access and can take a while; later calls are offline.
+    """
+    img = validate_image_path(path)
+    m = model or CONFIG.get("gowall_default_model", "u2net")
+
+    if m not in ("u2net", "bria-rmbg", "kmeans"):
+        raise ValueError('model must be "u2net", "bria-rmbg" or "kmeans"')
+
+    out = make_output_path(img, output_path, label="nobg_ai", ext=".png")
+
+    proc = run_gowall(["bg", str(img), "-m", m, "--output", str(out), "--yes", "--preview=false"])
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "model": m,
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
 # --- Display & utility ------------------------------------------------
 
 @mcp.tool(structured_output=False)
@@ -1125,19 +1254,35 @@ def list_supported_formats() -> dict[str, Any]:
 
 @mcp.tool()
 def backend_status() -> dict[str, Any]:
-    """Check whether magick.exe is present and report its version."""
-    if not MAGICK.is_file():
-        return {"ok": False, "magick_path": str(MAGICK), "found": False, "message": "magick.exe not found."}
+    """Check whether magick.exe and gowall.exe are present and report their versions."""
+    if MAGICK.is_file():
+        proc = run_magick(["-version"])
+        magick_status = {
+            "found": True,
+            "ok": proc.returncode == 0,
+            "path": str(MAGICK),
+            "version": (proc.stdout or "").strip().splitlines()[0] if proc.stdout else "",
+        }
+    else:
+        magick_status = {"found": False, "ok": False, "path": str(MAGICK), "message": "magick.exe not found."}
 
-    proc = run_magick(["-version"])
-    first_line = (proc.stdout or "").strip().splitlines()[0] if proc.stdout else ""
+    if GOWALL.is_file():
+        proc = run_gowall(["-v"])
+        gowall_status = {
+            "found": True,
+            "ok": proc.returncode == 0,
+            "path": str(GOWALL),
+            "version": (proc.stdout or proc.stderr or "").strip().splitlines()[0] if (proc.stdout or proc.stderr) else "",
+        }
+    else:
+        gowall_status = {
+            "found": False,
+            "ok": False,
+            "path": str(GOWALL),
+            "message": "gowall.exe not found (only needed for image_remove_background_ai).",
+        }
 
-    return {
-        "ok": proc.returncode == 0,
-        "magick_path": str(MAGICK),
-        "found": True,
-        "version": first_line,
-    }
+    return {"ok": magick_status["ok"], "magick": magick_status, "gowall": gowall_status}
 
 
 @mcp.tool()

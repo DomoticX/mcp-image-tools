@@ -1,20 +1,31 @@
 # mcp-image-tools
 
 An MCP (Model Context Protocol) server for inspecting and manipulating images
-— resize, crop, convert, filter, annotate, compose and compare — powered by
-[ImageMagick](https://imagemagick.org/)'s `magick.exe`.
+— resize, crop, convert, filter, annotate, compose, compare and remove
+backgrounds — powered by [ImageMagick](https://imagemagick.org/)'s
+`magick.exe` for classic processing and [gowall](https://github.com/Achno/gowall)'s
+`gowall.exe` for AI background segmentation.
 
-## Why ImageMagick
+## Why ImageMagick + gowall
 
 ImageMagick is a scriptable, cross-platform image-processing engine that
-covers 200+ formats and essentially everything this server needs — resize,
-crop, rotate, flip, blur/sharpen, color adjustment, text/watermarks,
-compositing, format conversion, thumbnails, contact sheets, metadata and
-image comparison — all from one CLI (`magick.exe`) with no GUI/viewer
-dependency. That's a better fit for a programmatic MCP toolbox than a
+covers 200+ formats and essentially everything classic image editing needs
+— resize, crop, rotate, flip, blur/sharpen, color adjustment, text/
+watermarks, compositing, format conversion, thumbnails, contact sheets,
+metadata and image comparison — all from one CLI (`magick.exe`) with no GUI/
+viewer dependency. That's a better fit for a programmatic MCP toolbox than a
 viewer-oriented tool (e.g. IrfanView), which is Windows-only, primarily an
 interactive viewer rather than a processing engine, and freeware-only for
 non-commercial use. IrfanView is intentionally **not** a dependency here.
+
+ImageMagick can't do real background *segmentation* though — only
+color-based keying. For that, gowall was picked over the better-known
+[rembg](https://github.com/danielgatis/rembg): both wrap the same AI models
+(u2net, BRIA's RMBG), but rembg is a Python package with a heavy dependency
+chain (`onnxruntime`, `opencv-python-headless`, `scikit-image`, `pymatting`,
+...), while gowall is a single MIT-licensed compiled Go binary — the same
+shape of dependency as `magick.exe`, and every other backend in this
+project's sibling MCP servers.
 
 ## Directory layout
 
@@ -23,9 +34,11 @@ mcp-image-tools/
 ├── mcp-image-tools.py     # server entry point
 ├── config.json             # runtime configuration
 ├── bin/
-│   └── imagemagick/
-│       ├── magick.exe       # not committed, see bin/imagemagick/README.md
-│       └── ...               # companion exes + delegate/config files
+│   ├── imagemagick/
+│   │   ├── magick.exe       # not committed, see bin/imagemagick/README.md
+│   │   └── ...               # companion exes + delegate/config files
+│   └── gowall/
+│       └── gowall.exe       # not committed, see bin/gowall/README.md
 └── temp/                     # generated/output images (created at runtime)
 ```
 
@@ -36,6 +49,9 @@ mcp-image-tools/
 - `bin/imagemagick/magick.exe` — see
   [bin/imagemagick/README.md](bin/imagemagick/README.md) for the download
   link and portable build to use.
+- `bin/gowall/gowall.exe` — only needed for `image_remove_background_ai`;
+  see [bin/gowall/README.md](bin/gowall/README.md) for the download link and
+  model notes.
 
 ## Configuration
 
@@ -44,6 +60,9 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | Key | Default | Description |
 | --- | --- | --- |
 | `magick_path` | `bin/imagemagick/magick.exe` | Path to the ImageMagick CLI binary |
+| `gowall_path` | `bin/gowall/gowall.exe` | Path to the gowall CLI binary |
+| `gowall_default_model` | `u2net` | Default model for `image_remove_background_ai` when `model` isn't given |
+| `gowall_timeout_seconds` | `600` | Timeout for each `gowall` invocation (higher than ImageMagick's — a first-run model download can take a while) |
 | `output_dir` | `temp/` | Where generated images and previews are written by default |
 | `command_timeout_seconds` | `120` | Timeout for each `magick` invocation |
 | `default_quality` | `85` | Fallback save quality for `image_compress` when `quality` isn't given |
@@ -52,7 +71,7 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | `inline_preview_max_bytes` | `2097152` (2MB) | Max size of any inline preview; a second, more aggressive downscale pass is tried if exceeded |
 | `cleanup_stale_after_seconds` | `3600` | Age after which leftover files in `temp/` are removed on startup |
 
-**Note:** `magick_path` and `output_dir` in `config.json` must point at paths that actually exist on your machine — update them if you move or rename this project folder.
+**Note:** `magick_path`, `gowall_path` and `output_dir` in `config.json` must point at paths that actually exist on your machine — update them if you move or rename this project folder.
 
 ## MCP tools
 
@@ -117,6 +136,13 @@ absolute freely on the same call.
 There's no separate triangle tool — `image_draw_polygon` covers it with 3
 points, and scales to any other shape without adding near-duplicate tools.
 
+### Background removal
+
+| Tool | Description |
+| --- | --- |
+| `image_remove_background_chroma(path, color=None, fuzz=10, output_path=None)` | Color-based background removal (no AI model, ImageMagick only). With `color`, keys that color out everywhere in the image; without it, floods transparent outward from the four corners using each corner's own pixel color. Fast, zero extra dependencies — good for product/logo shots on a uniform backdrop, not for busy/photographic backgrounds. |
+| `image_remove_background_ai(path, model=None, output_path=None)` | AI segmentation via gowall — works on any background. `model`: `"u2net"` (default), `"bria-rmbg"` (best quality, opt-in due to its license), or `"kmeans"` (no model download). First use per model downloads it (see [bin/gowall/README.md](bin/gowall/README.md)). |
+
 ### Display & utility
 
 | Tool | Description |
@@ -154,6 +180,39 @@ Either way, inline previews are always capped (`inline_preview_max_dimension`
 downscale pass if the first is still too big) — the full-resolution working
 file is never embedded as base64, only a downscaled JPEG copy, to avoid
 bloating context/token usage on large images.
+
+## Design note: AI background removal
+
+`image_remove_background_chroma` handles uniform backgrounds well, but real
+segmentation (busy backgrounds, hair, etc.) needs an AI model. Three options
+were evaluated for a second `image_remove_background_ai` tool:
+
+- **[rembg](https://github.com/danielgatis/rembg)** (Python package): the
+  best-known open-source option (MIT), but pulls in a heavy dependency
+  chain (`onnxruntime`, `opencv-python-headless`, `scikit-image`,
+  `pymatting`, `numpy`, ...) — a different shape of dependency than every
+  other backend here, which is always one portable compiled binary in
+  `bin/`.
+- **[gowall](https://github.com/Achno/gowall)** (Go CLI, `gowall bg`):
+  verified against its actual docs and GitHub releases (not just taken on
+  faith) — MIT-licensed, ships a prebuilt `gowall-amd64-windows.tar.gz`,
+  and supports the `u2net`, `bria-rmbg` and `kmeans` methods. This is a
+  single compiled binary like every other backend, so it fits the existing
+  `bin/<tool>/` pattern far better than rembg. It still needs a one-time
+  model download (to `~/.u2net` by default, redirectable into `bin/gowall/`
+  via its own `config.yml`), and a `--yes` flag is required to skip its
+  interactive download confirmation prompt (this server's subprocess calls
+  close stdin, like every other backend here, so an unanswered prompt would
+  otherwise hang).
+- **Plain ImageMagick** (what `image_remove_background_chroma` already
+  uses): instant, no model, only works on uniform backgrounds.
+
+**Chosen: gowall**, defaulting to `u2net` (Apache-licensed, decent quality,
+moderate resource use) — implemented as `image_remove_background_ai`.
+`bria-rmbg` gives noticeably better results but BRIA's own model license is
+restrictive for commercial use, so it's opt-in (`model="bria-rmbg"`) rather
+than the default. `kmeans` needs no model download at all, closer in spirit
+to the chroma tool than true segmentation.
 
 ## Running
 
