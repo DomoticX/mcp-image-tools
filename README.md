@@ -97,6 +97,26 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | `image_composite(base_path, overlay_path, gravity=None, x=0, y=0, output_path=None)` | General layer compositing |
 | `image_montage(paths, output_path, tile=None, geometry=None, label=False)` | Contact sheet from multiple images |
 
+### Draw
+
+Basic vector shapes drawn onto an existing image. Every coordinate accepts
+either a literal pixel value or a **relative fraction**: any value whose
+absolute value is `<= 1` is treated as a fraction of the image's
+width/height (e.g. `0.4` → 40% across), anything larger is a literal pixel —
+so `x1=0.40, y1=0.35, x2=0.80, y2=0.85` and `x1=160, y1=105, x2=320, y2=255`
+can both describe the same rectangle on a 400×300 image. Mix relative and
+absolute freely on the same call.
+
+| Tool | Description |
+| --- | --- |
+| `image_draw_line(path, x1, y1, x2, y2, color="black", thickness=1, output_path=None)` | Straight line |
+| `image_draw_rectangle(path, x1, y1, x2, y2, color="black", thickness=1, fill_color=None, output_path=None)` | Rectangle/square (opposite corners); unfilled unless `fill_color` is given |
+| `image_draw_circle(path, x1, y1, x2, y2, color="black", thickness=1, fill_color=None, output_path=None)` | Circle — `(x1,y1)` is the center, `(x2,y2)` any point on the edge (defines the radius) |
+| `image_draw_polygon(path, points, color="black", thickness=1, fill_color=None, output_path=None)` | Closed polygon from `[[x,y], ...]`; pass exactly 3 points for a triangle |
+
+There's no separate triangle tool — `image_draw_polygon` covers it with 3
+points, and scales to any other shape without adding near-duplicate tools.
+
 ### Display & utility
 
 | Tool | Description |
@@ -106,7 +126,7 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | `backend_status()` | Whether `magick.exe` is present and its reported version |
 | `cleanup_temp()` | Remove generated files under `temp/` |
 
-Every transform/compose tool returns a plain JSON result (`ok`, output
+Every transform/compose/draw tool returns a plain JSON result (`ok`, output
 `path`, dimensions, ...) — same as this project's other MCP servers — so it
 works regardless of whether the calling client can render images at all.
 

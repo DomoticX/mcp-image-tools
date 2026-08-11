@@ -220,6 +220,30 @@ def parse_identify_properties(verbose_output: str) -> dict[str, str]:
     return props
 
 
+def get_dimensions(img: Path) -> tuple[int, int]:
+    """Read an image's pixel width/height, for resolving relative draw coordinates."""
+    proc = run_magick(["identify", "-format", "%w %h", str(img)])
+    if proc.returncode != 0:
+        raise RuntimeError(f"Could not read dimensions of {img}: {(proc.stderr or '').strip()}")
+
+    w, h = proc.stdout.split()[:2]
+    return int(w), int(h)
+
+
+def resolve_coord(value: float, dimension: int) -> float:
+    """Resolve a draw coordinate: values with abs() <= 1 are a fraction of
+    `dimension` (e.g. 0.5 -> 50%); larger values are literal pixels."""
+    return value * dimension if abs(value) <= 1 else value
+
+
+def build_draw_args(color: str, thickness: int, fill_color: str | None) -> list[str]:
+    return [
+        "-strokewidth", str(thickness),
+        "-stroke", color,
+        "-fill", fill_color if fill_color else "none",
+    ]
+
+
 mcp = MCPServer("Image Tools")
 
 
@@ -871,6 +895,198 @@ def image_montage(
         "ok": ok,
         "paths": [str(p) for p in imgs],
         "output_path": str(out) if ok else None,
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
+# --- Draw -------------------------------------------------------------
+#
+# All coordinates below accept either a literal pixel value or a relative
+# fraction of the image's width/height: any coordinate whose absolute value
+# is <= 1 is treated as relative (e.g. 0.4 -> 40% across/down), anything
+# larger is a literal pixel. Mix and match freely on the same call.
+
+@mcp.tool(structured_output=False)
+def image_draw_line(
+    path: str,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    color: str = "black",
+    thickness: int = 1,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Draw a straight line from (x1, y1) to (x2, y2).
+
+    Args:
+        path: Source image.
+        x1, y1: Start point.
+        x2, y2: End point.
+        color: Line color, e.g. "red", "#ff0000".
+        thickness: Stroke width in pixels.
+        output_path: Explicit output path. Defaults to a generated path under temp/.
+    """
+    img = validate_image_path(path)
+    w, h = get_dimensions(img)
+    ax1, ay1 = resolve_coord(x1, w), resolve_coord(y1, h)
+    ax2, ay2 = resolve_coord(x2, w), resolve_coord(y2, h)
+    out = make_output_path(img, output_path, label="line")
+
+    proc = run_magick([
+        str(img), "-strokewidth", str(thickness), "-stroke", color,
+        "-draw", f"line {ax1},{ay1} {ax2},{ay2}", str(out),
+    ])
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "start": [ax1, ay1],
+        "end": [ax2, ay2],
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
+@mcp.tool(structured_output=False)
+def image_draw_rectangle(
+    path: str,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    color: str = "black",
+    thickness: int = 1,
+    fill_color: str | None = None,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Draw a rectangle (a square is just a rectangle where width == height).
+
+    Args:
+        path: Source image.
+        x1, y1: One corner.
+        x2, y2: Opposite corner.
+        color: Outline color.
+        thickness: Outline width in pixels.
+        fill_color: Optional fill color. Omit for a transparent/unfilled shape.
+        output_path: Explicit output path. Defaults to a generated path under temp/.
+    """
+    img = validate_image_path(path)
+    w, h = get_dimensions(img)
+    ax1, ay1 = resolve_coord(x1, w), resolve_coord(y1, h)
+    ax2, ay2 = resolve_coord(x2, w), resolve_coord(y2, h)
+    out = make_output_path(img, output_path, label="rectangle")
+
+    proc = run_magick([
+        str(img), *build_draw_args(color, thickness, fill_color),
+        "-draw", f"rectangle {ax1},{ay1} {ax2},{ay2}", str(out),
+    ])
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "corner1": [ax1, ay1],
+        "corner2": [ax2, ay2],
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
+@mcp.tool(structured_output=False)
+def image_draw_circle(
+    path: str,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    color: str = "black",
+    thickness: int = 1,
+    fill_color: str | None = None,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Draw a circle.
+
+    Args:
+        path: Source image.
+        x1, y1: Center point.
+        x2, y2: Any point on the circle's edge — together with the center this defines the radius.
+        color: Outline color.
+        thickness: Outline width in pixels.
+        fill_color: Optional fill color. Omit for a transparent/unfilled shape.
+        output_path: Explicit output path. Defaults to a generated path under temp/.
+    """
+    img = validate_image_path(path)
+    w, h = get_dimensions(img)
+    cx, cy = resolve_coord(x1, w), resolve_coord(y1, h)
+    ex, ey = resolve_coord(x2, w), resolve_coord(y2, h)
+    out = make_output_path(img, output_path, label="circle")
+
+    proc = run_magick([
+        str(img), *build_draw_args(color, thickness, fill_color),
+        "-draw", f"circle {cx},{cy} {ex},{ey}", str(out),
+    ])
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "center": [cx, cy],
+        "edge_point": [ex, ey],
+        "radius": ((ex - cx) ** 2 + (ey - cy) ** 2) ** 0.5,
+        "stderr": (proc.stderr or "").strip() if not ok else "",
+        "return_code": proc.returncode,
+    }, out if ok else None)
+
+
+@mcp.tool(structured_output=False)
+def image_draw_polygon(
+    path: str,
+    points: list[list[float]],
+    color: str = "black",
+    thickness: int = 1,
+    fill_color: str | None = None,
+    output_path: str | None = None,
+) -> Any:
+    """
+    Draw a closed polygon — pass exactly 3 points for a triangle, more for any other shape.
+
+    Args:
+        path: Source image.
+        points: [x, y] pairs, in order, e.g. [[0.5, 0.1], [0.9, 0.9], [0.1, 0.9]] for a triangle.
+        color: Outline color.
+        thickness: Outline width in pixels.
+        fill_color: Optional fill color. Omit for a transparent/unfilled shape.
+        output_path: Explicit output path. Defaults to a generated path under temp/.
+    """
+    if len(points) < 3:
+        raise ValueError("points needs at least 3 [x, y] pairs")
+
+    img = validate_image_path(path)
+    w, h = get_dimensions(img)
+    resolved = [[resolve_coord(x, w), resolve_coord(y, h)] for x, y in points]
+    out = make_output_path(img, output_path, label="polygon")
+
+    point_str = " ".join(f"{x},{y}" for x, y in resolved)
+    proc = run_magick([
+        str(img), *build_draw_args(color, thickness, fill_color),
+        "-draw", f"polygon {point_str}", str(out),
+    ])
+    ok = proc.returncode == 0 and out.is_file()
+
+    return with_preview({
+        "ok": ok,
+        "path": str(img),
+        "output_path": str(out) if ok else None,
+        "points": resolved,
         "stderr": (proc.stderr or "").strip() if not ok else "",
         "return_code": proc.returncode,
     }, out if ok else None)
