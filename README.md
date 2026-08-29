@@ -55,23 +55,50 @@ mcp-image-tools/
 
 ## Configuration
 
-Settings are read from [config.json](config.json) at startup, falling back to built-in defaults for any key that's missing:
+Settings are read from [config.json](config.json) at startup, falling back to built-in defaults for any key that's missing, then overridden by matching environment variables if set:
 
-| Key | Default | Description |
-| --- | --- | --- |
-| `magick_path` | `bin/imagemagick/magick.exe` | Path to the ImageMagick CLI binary |
-| `gowall_path` | `bin/gowall/gowall.exe` | Path to the gowall CLI binary |
-| `gowall_default_model` | `u2net` | Default model for `image_remove_background_ai` when `model` isn't given |
-| `gowall_timeout_seconds` | `600` | Timeout for each `gowall` invocation (higher than ImageMagick's — a first-run model download can take a while) |
-| `output_dir` | `temp/` | Where generated images and previews are written by default |
-| `command_timeout_seconds` | `120` | Timeout for each `magick` invocation |
-| `default_quality` | `85` | Fallback save quality for `image_compress` when `quality` isn't given |
-| `auto_show_after_edit` | `false` | If `true`, transform/compose tools also embed a downscaled inline preview in their own response (see "Design note" below) |
-| `inline_preview_max_dimension` | `1024` | Max width/height (px) of any inline preview |
-| `inline_preview_max_bytes` | `2097152` (2MB) | Max size of any inline preview; a second, more aggressive downscale pass is tried if exceeded |
-| `cleanup_stale_after_seconds` | `3600` | Age after which leftover files in `temp/` are removed on startup |
+| Key | Env var | Default | Description |
+| --- | --- | --- | --- |
+| `magick_path` | `MAGICK_PATH` | `bin/imagemagick/magick.exe` | Path to the ImageMagick CLI binary |
+| `gowall_path` | `GOWALL_PATH` | `bin/gowall/gowall.exe` | Path to the gowall CLI binary |
+| `gowall_default_model` | `GOWALL_DEFAULT_MODEL` | `u2net` | Default model for `image_remove_background_ai` when `model` isn't given |
+| `gowall_timeout_seconds` | `GOWALL_TIMEOUT_SECONDS` | `600` | Timeout for each `gowall` invocation (higher than ImageMagick's — a first-run model download can take a while) |
+| `output_dir` | `OUTPUT_DIR` | `temp/` | Where generated images and previews are written by default |
+| `command_timeout_seconds` | `COMMAND_TIMEOUT_SECONDS` | `120` | Timeout for each `magick` invocation |
+| `default_quality` | `DEFAULT_QUALITY` | `85` | Fallback save quality for `image_compress` when `quality` isn't given |
+| `auto_show_after_edit` | `AUTO_SHOW_AFTER_EDIT` | `false` | If `true`, transform/compose tools also embed a downscaled inline preview in their own response (see "Design note" below) |
+| `inline_preview_max_dimension` | `INLINE_PREVIEW_MAX_DIMENSION` | `1024` | Max width/height (px) of any inline preview |
+| `inline_preview_max_bytes` | `INLINE_PREVIEW_MAX_BYTES` | `2097152` (2MB) | Max size of any inline preview; a second, more aggressive downscale pass is tried if exceeded |
+| `cleanup_stale_after_seconds` | `CLEANUP_STALE_AFTER_SECONDS` | `3600` | Age after which leftover files in `temp/` are removed on startup |
 
-**Note:** `magick_path`, `gowall_path` and `output_dir` in `config.json` must point at paths that actually exist on your machine — update them if you move or rename this project folder.
+**Precedence:** built-in default → `config.json` → environment variable (highest). This is what makes the project deployable without editing the checked-in `config.json`: e.g. a Docker/Portainer stack sets
+
+```
+MAGICK_PATH=/usr/bin/magick
+OUTPUT_DIR=/workspace
+```
+
+as container environment variables, and those win regardless of whatever
+Windows paths `config.json` happens to have committed. Every config.json key
+has a matching env var — its name upper-cased, no other renaming. Booleans
+accept `true`/`false`/`1`/`0`/`yes`/`no`; numeric keys are parsed as int/float
+to match their default's type.
+
+**Note:** `magick_path`, `gowall_path` and `output_dir` — wherever they end up
+coming from — must point at paths that actually exist in that environment.
+
+**Linux/Docker note — verify before relying on `magick_path` there:** the
+code always invokes ImageMagick as a single multi-call binary (`magick
+identify ...`, `magick compare ...`, or bare `magick <ops> output` for
+convert-style operations) — the IM7 interface. Debian/Ubuntu's stock
+`imagemagick` apt package is still commonly IM6, which ships `convert`,
+`identify`, `compare`, `composite`, `montage` as **separate** binaries with
+no unified `magick` command at all. `MAGICK_PATH=/usr/bin/magick` only works
+if the container actually has IM7 installed; check `magick -version` in the
+target image before deploying. Making this codebase work against a
+separate-binaries IM6 install would need every `run_magick()` call site
+changed to dispatch to the right binary — not done here, since it's only
+worth it if the deployment target truly can't get IM7.
 
 ## MCP tools
 

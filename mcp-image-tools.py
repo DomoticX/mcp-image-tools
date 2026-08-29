@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import time
@@ -60,6 +61,17 @@ DEFAULT_CONFIG = {
 }
 
 
+def _coerce_like(raw: str, reference: Any) -> Any:
+    """Coerce an environment variable string to match an existing config value's type."""
+    if isinstance(reference, bool):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(reference, int):
+        return int(raw)
+    if isinstance(reference, float):
+        return float(raw)
+    return raw
+
+
 def load_config() -> dict[str, Any]:
     cfg = DEFAULT_CONFIG.copy()
 
@@ -70,6 +82,16 @@ def load_config() -> dict[str, Any]:
                 cfg.update(user_cfg)
         except Exception as exc:
             raise RuntimeError(f"Invalid config.json: {exc}") from exc
+
+    # Environment variables win over both the built-in defaults and
+    # config.json -- e.g. a Docker/Portainer deployment sets MAGICK_PATH /
+    # OUTPUT_DIR / GOWALL_PATH for the container's own paths without having
+    # to fork or edit the checked-in config.json. Every config.json key has
+    # a matching env var: its name upper-cased (magick_path -> MAGICK_PATH).
+    for key in DEFAULT_CONFIG:
+        env_value = os.environ.get(key.upper())
+        if env_value is not None:
+            cfg[key] = _coerce_like(env_value, cfg[key])
 
     return cfg
 
