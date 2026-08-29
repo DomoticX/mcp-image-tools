@@ -1,0 +1,48 @@
+services:
+  mcp-image-tools:
+    image: python:3.12-slim
+    container_name: mcp-image-tools
+    restart: unless-stopped
+
+    ports:
+      - "3334:8000"
+
+    environment:
+      - TZ=Europe/Amsterdam
+      - DEBIAN_FRONTEND=noninteractive
+      - MAGICK_PATH=/usr/bin/magick
+      - OUTPUT_DIR=/workspace
+
+    volumes:
+      - mcp-image-tools_data:/app
+      - /opt/n8n-workspace:/workspace
+
+    command: >
+      sh -c "
+        apt-get update &&
+        apt-get install -y --no-install-recommends git ca-certificates imagemagick gosu &&
+        rm -rf /var/lib/apt/lists/* &&
+
+        git config --global --add safe.directory /app &&
+
+        if [ ! -d /app/.git ]; then
+          git clone https://github.com/DomoticX/mcp-image-tools.git /app;
+        else
+          cd /app &&
+          git pull;
+        fi &&
+
+        cd /app &&
+
+        pip install --no-cache-dir mcp &&
+
+        echo 'ImageMagick version:' &&
+        magick -version &&
+
+        echo 'Starting MCP as UID/GID 1000:1000...' &&
+
+        exec gosu 1000:1000 python3 mcp-image-tools.py --transport streamable-http --host 0.0.0.0 --port 8000
+      "
+
+volumes:
+  mcp-image-tools_data:
