@@ -49,7 +49,9 @@ CONFIG_FILE = BASE_DIR / "config.json"
 DEFAULT_CONFIG = {
     "magick_path": str(BASE_DIR / "bin" / "imagemagick" / "magick.exe"),
     "gowall_path": str(BASE_DIR / "bin" / "gowall" / "gowall.exe"),
-    "gowall_default_model": "u2net",
+    "gowall_bg_method": "u2net",
+    "gowall_bg_preview": False,
+    "gowall_bg_auto_confirm": True,
     "gowall_timeout_seconds": 600,
     "output_dir": str(BASE_DIR / "temp"),
     "command_timeout_seconds": 120,
@@ -148,6 +150,15 @@ def run_gowall(args: list[str], timeout: int | None = None) -> subprocess.Comple
         )
 
     return _run_hidden(GOWALL, args, timeout or int(CONFIG["gowall_timeout_seconds"]))
+
+
+def _decode_subprocess_output(value: str | bytes | None) -> str:
+    """Normalize a possibly-bytes, possibly-None subprocess output field (e.g. from a caught TimeoutExpired) to a stripped str."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace").strip()
+    return value.strip()
 
 
 def validate_image_path(path: str) -> Path:
@@ -1275,6 +1286,8 @@ def image_remove_background_ai(
     path: str,
     model: str | None = None,
     output_path: str | None = None,
+    preview: bool | None = None,
+    auto_confirm: bool | None = None,
 ) -> Any:
     """
     Remove the background with real AI segmentation — unlike
@@ -1289,22 +1302,63 @@ def image_remove_background_ai(
             own model license is restrictive for commercial use, so opt into
             this deliberately rather than making it the default), or
             "kmeans" (color clustering, not real AI segmentation, but needs
-            no model download at all — fastest fallback).
-        output_path: Explicit output path. Defaults to a generated .png path under temp/.
+            no model download at all — fastest fallback). Defaults to
+            config's gowall_bg_method.
+        output_path: Explicit output path — always passed to gowall's own
+            --output flag, so the exact requested filename is preserved and
+            gowall never falls back to writing into its own default
+            ~/Pictures/gowall folder. Defaults to a generated .png path
+            under temp/ when omitted.
+        preview: Whether to let gowall show its own terminal image preview
+            (--preview true/false). Defaults to config's gowall_bg_preview
+            (false) — there's no terminal attached to this MCP server, so
+            leave this off unless you have a specific reason to enable it.
+        auto_confirm: Whether to auto-accept gowall's y/n confirmation
+            prompts (--yes). Defaults to config's gowall_bg_auto_confirm
+            (true). Disabling this is risky: this server closes the
+            subprocess's stdin like every other backend here, so an
+            unanswered prompt (e.g. the first-run model download
+            confirmation) hangs until gowall_timeout_seconds expires instead
+            of failing fast.
 
     The first call for a given model triggers a one-time download (a few
     hundred MB for u2net/bria-rmbg) to gowall's own cache directory — this
     needs internet access and can take a while; later calls are offline.
     """
     img = validate_image_path(path)
-    m = model or CONFIG.get("gowall_default_model", "u2net")
+    m = model or CONFIG.get("gowall_bg_method", "u2net")
 
     if m not in ("u2net", "bria-rmbg", "kmeans"):
         raise ValueError('model must be "u2net", "bria-rmbg" or "kmeans"')
 
+    show_preview = CONFIG.get("gowall_bg_preview", False) if preview is None else preview
+    confirm = CONFIG.get("gowall_bg_auto_confirm", True) if auto_confirm is None else auto_confirm
+
     out = make_output_path(img, output_path, label="nobg_ai", ext=".png")
 
-    proc = run_gowall(["bg", str(img), "-m", m, "--output", str(out), "--yes", "--preview=false"])
+    args = [
+        "bg", str(img),
+        "--method", m,
+        "--output", str(out),
+        "--preview", "true" if show_preview else "false",
+    ]
+    if confirm:
+        args.append("--yes")
+
+    try:
+        proc = run_gowall(args)
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "ok": False,
+            "path": str(img),
+            "output_path": None,
+            "model": m,
+            "stdout": _decode_subprocess_output(exc.stdout),
+            "stderr": _decode_subprocess_output(exc.stderr),
+            "return_code": None,
+            "message": f"gowall timed out after {exc.timeout}s",
+        }
+
     ok = proc.returncode == 0 and out.is_file()
 
     return with_preview({
@@ -1312,6 +1366,7 @@ def image_remove_background_ai(
         "path": str(img),
         "output_path": str(out) if ok else None,
         "model": m,
+        "stdout": (proc.stdout or "").strip() if not ok else "",
         "stderr": (proc.stderr or "").strip() if not ok else "",
         "return_code": proc.returncode,
     }, out if ok else None)

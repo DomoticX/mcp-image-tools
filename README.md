@@ -61,7 +61,9 @@ Settings are read from [config.json](config.json) at startup, falling back to bu
 | --- | --- | --- | --- |
 | `magick_path` | `MAGICK_PATH` | `bin/imagemagick/magick.exe` | Path to the ImageMagick CLI binary |
 | `gowall_path` | `GOWALL_PATH` | `bin/gowall/gowall.exe` | Path to the gowall CLI binary |
-| `gowall_default_model` | `GOWALL_DEFAULT_MODEL` | `u2net` | Default model for `image_remove_background_ai` when `model` isn't given |
+| `gowall_bg_method` | `GOWALL_BG_METHOD` | `u2net` | Default model for `image_remove_background_ai` when `model` isn't given |
+| `gowall_bg_preview` | `GOWALL_BG_PREVIEW` | `false` | Default for `image_remove_background_ai`'s `preview` (gowall's own terminal preview — no terminal is attached to this server, leave off unless you have a reason) |
+| `gowall_bg_auto_confirm` | `GOWALL_BG_AUTO_CONFIRM` | `true` | Default for `image_remove_background_ai`'s `auto_confirm` (`--yes`, auto-accepts gowall's y/n prompts). Disabling risks a hang on the first-run model download prompt, since this server's subprocess calls close stdin |
 | `gowall_timeout_seconds` | `GOWALL_TIMEOUT_SECONDS` | `600` | Timeout for each `gowall` invocation (higher than ImageMagick's — a first-run model download can take a while) |
 | `output_dir` | `OUTPUT_DIR` | `temp/` | Where generated images and previews are written by default |
 | `command_timeout_seconds` | `COMMAND_TIMEOUT_SECONDS` | `120` | Timeout for each `magick` invocation |
@@ -168,7 +170,7 @@ points, and scales to any other shape without adding near-duplicate tools.
 | Tool | Description |
 | --- | --- |
 | `image_remove_background_chroma(path, color=None, fuzz=10, output_path=None)` | Color-based background removal (no AI model, ImageMagick only). With `color`, keys that color out everywhere in the image; without it, floods transparent outward from the four corners using each corner's own pixel color. Fast, zero extra dependencies — good for product/logo shots on a uniform backdrop, not for busy/photographic backgrounds. |
-| `image_remove_background_ai(path, model=None, output_path=None)` | AI segmentation via gowall — works on any background. `model`: `"u2net"` (default), `"bria-rmbg"` (best quality, opt-in due to its license), or `"kmeans"` (no model download). First use per model downloads it (see [bin/gowall/README.md](bin/gowall/README.md)). |
+| `image_remove_background_ai(path, model=None, output_path=None, preview=None, auto_confirm=None)` | AI segmentation via gowall — works on any background. `model`: `"u2net"` (default), `"bria-rmbg"` (best quality, opt-in due to its license), or `"kmeans"` (no model download). `preview`/`auto_confirm` default to `gowall_bg_preview`/`gowall_bg_auto_confirm` and override them per call when given. First use per model downloads it (see [bin/gowall/README.md](bin/gowall/README.md)). On failure (including a timeout), returns `stdout`/`stderr` from gowall instead of raising, so the actual error reaches the caller. |
 
 Both tools always produce an alpha PNG, regardless of the source format —
 that's the only way to represent "no background" at all. **Round-tripping

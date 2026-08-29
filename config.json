@@ -1,7 +1,9 @@
 {
   "magick_path": "K:\\mcp-tools\\mcp-image-tools\\bin\\imagemagick\\magick.exe",
   "gowall_path": "K:\\mcp-tools\\mcp-image-tools\\bin\\gowall\\gowall.exe",
-  "gowall_default_model": "u2net",
+  "gowall_bg_method": "u2net",
+  "gowall_bg_preview": false,
+  "gowall_bg_auto_confirm": true,
   "gowall_timeout_seconds": 600,
   "output_dir": "K:\\mcp-tools\\mcp-image-tools\\temp",
   "command_timeout_seconds": 120,
