@@ -14,6 +14,11 @@ services:
       - OUTPUT_DIR=/workspace
       - HOME=/home/atlas
 
+      - GOWALL_PATH=/usr/local/bin/gowall
+      - GOWALL_BG_METHOD=u2net
+      - GOWALL_BG_PREVIEW=false
+      - GOWALL_BG_AUTO_CONFIRM=true
+
     volumes:
       - mcp-image-tools_data:/app
       - /opt/n8n-workspace:/workspace
