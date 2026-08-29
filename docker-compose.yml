@@ -13,6 +13,7 @@ services:
       - MAGICK_PATH=/usr/bin/magick
       - OUTPUT_DIR=/workspace
       - HOME=/home/atlas
+      - XDG_CONFIG_HOME=/home/atlas/.config
 
       - GOWALL_PATH=/usr/local/bin/gowall
       - GOWALL_BG_METHOD=u2net
@@ -29,9 +30,6 @@ services:
         apt-get update &&
         apt-get install -y --no-install-recommends git ca-certificates imagemagick gosu golang-go build-essential &&
         rm -rf /var/lib/apt/lists/* &&
-
-        mkdir -p /home/atlas/.config/gowall &&
-        chown -R 1000:1000 /home/atlas &&
 
         if [ ! -d /opt/gowall/.git ]; then
           git clone https://github.com/Achno/gowall.git /opt/gowall;
@@ -55,15 +53,26 @@ services:
         cd /app &&
         pip install --no-cache-dir mcp &&
 
+        mkdir -p /home/atlas/.config/gowall /home/atlas/Pictures/gowall/cluts &&
+        chown -R 1000:1000 /home/atlas &&
+        chmod -R u+rwX /home/atlas &&
+
+        echo 'Preloading Gowall AI model...' &&
+        gosu 1000:1000 magick -size 16x16 xc:white /tmp/gowall-warmup.png &&
+        gosu 1000:1000 env HOME=/home/atlas XDG_CONFIG_HOME=/home/atlas/.config gowall bg /tmp/gowall-warmup.png --output /tmp/gowall-warmup-out.png --method u2net --preview false --yes &&
+        rm -f /tmp/gowall-warmup.png /tmp/gowall-warmup-out.png &&
+
         echo 'ImageMagick version:' &&
         magick -version &&
 
         echo 'Gowall version:' &&
         gowall -v &&
 
+        echo 'Starting MCP...' &&
+        cd /app &&
         umask 0002 &&
 
-        exec gosu 1000:1000 python3 mcp-image-tools.py --transport streamable-http --host 0.0.0.0 --port 8000
+        exec gosu 1000:1000 env HOME=/home/atlas XDG_CONFIG_HOME=/home/atlas/.config python3 mcp-image-tools.py --transport streamable-http --host 0.0.0.0 --port 8000
       "
 
 volumes:
