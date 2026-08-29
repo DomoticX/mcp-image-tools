@@ -12,16 +12,31 @@ services:
       - DEBIAN_FRONTEND=noninteractive
       - MAGICK_PATH=/usr/bin/magick
       - OUTPUT_DIR=/workspace
+      - HOME=/home/atlas
 
     volumes:
       - mcp-image-tools_data:/app
       - /opt/n8n-workspace:/workspace
+      - gowall_data:/home/atlas/.config/gowall
 
     command: >
       sh -c "
         apt-get update &&
-        apt-get install -y --no-install-recommends git ca-certificates imagemagick gosu &&
+        apt-get install -y --no-install-recommends git ca-certificates imagemagick gosu golang-go build-essential &&
         rm -rf /var/lib/apt/lists/* &&
+
+        mkdir -p /home/atlas/.config/gowall &&
+        chown -R 1000:1000 /home/atlas &&
+
+        if [ ! -d /opt/gowall/.git ]; then
+          git clone https://github.com/Achno/gowall.git /opt/gowall;
+        else
+          cd /opt/gowall &&
+          git pull;
+        fi &&
+
+        cd /opt/gowall &&
+        go build -o /usr/local/bin/gowall . &&
 
         git config --global --add safe.directory /app &&
 
@@ -33,16 +48,19 @@ services:
         fi &&
 
         cd /app &&
-
         pip install --no-cache-dir mcp &&
 
         echo 'ImageMagick version:' &&
         magick -version &&
 
-        echo 'Starting MCP as UID/GID 1000:1000...' &&
+        echo 'Gowall version:' &&
+        gowall -v &&
+
+        umask 0002 &&
 
         exec gosu 1000:1000 python3 mcp-image-tools.py --transport streamable-http --host 0.0.0.0 --port 8000
       "
 
 volumes:
   mcp-image-tools_data:
+  gowall_data:
